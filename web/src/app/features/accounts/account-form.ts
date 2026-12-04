@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { afterNextRender, Component, computed, ElementRef, inject, Injector, input, OnInit, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
@@ -29,7 +29,22 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
   ],
   template: `
     @if (loading()) { <mat-progress-bar mode="indeterminate" /> }
-    <form class="page form" (ngSubmit)="save()">
+    @if (id() && currentBalance() !== null) {
+      <div class="page form adjust">
+        <div class="section-title">Ajustar saldo</div>
+        <p class="muted hint">
+          Saldo en la app: <b>{{ currentBalanceText() }}</b>. Si no coincide con tu banco/billetera, escribí el saldo real y se registra la diferencia como "Ajuste".
+        </p>
+        <mat-form-field appearance="outline">
+          <mat-label>Saldo real hoy{{ type() === 'credit_card' ? ' (deuda en negativo)' : '' }}</mat-label>
+          <input matInput name="real" inputmode="decimal" autocomplete="off" [(ngModel)]="realText" (keydown.enter)="adjust()" />
+        </mat-form-field>
+        @if (adjustError()) { <p class="error">{{ adjustError() }}</p> }
+        <button mat-stroked-button type="button" (click)="adjust()" [disabled]="saving()">Registrar ajuste</button>
+      </div>
+    }
+    <form class="page form" [class.after-adjust]="id()" (ngSubmit)="save()">
+      @if (id()) { <div class="section-title">Datos de la {{ type() === 'credit_card' ? 'tarjeta' : 'cuenta' }}</div> }
       <mat-form-field appearance="outline">
         <mat-label>Nombre</mat-label>
         <input matInput name="name" autocomplete="off" [(ngModel)]="name" required />
@@ -76,50 +91,34 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
       <mat-slide-toggle name="total" [(ngModel)]="includeInTotal">Sumar al patrimonio total</mat-slide-toggle>
       <mat-slide-toggle name="active" [(ngModel)]="isActive">Cuenta activa</mat-slide-toggle>
 
-      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="initial" [class.locked]="initialLocked()">
-        <mat-label>Saldo inicial</mat-label>
-        <input
-          #initialInput
-          matInput
-          name="initial"
-          inputmode="decimal"
-          autocomplete="off"
-          [(ngModel)]="initialText"
-          [readonly]="initialLocked()"
-        />
-        @if (initialLocked()) {
-          <button matSuffix mat-icon-button type="button" aria-label="Editar saldo inicial" (click)="unlockInitial(initialInput)">
+      @if (initialLocked()) {
+        <div class="initial-row">
+          <div>
+            <div class="field-label">Saldo inicial</div>
+            <div class="initial-value">{{ initialValueText() }}</div>
+          </div>
+          <button mat-icon-button type="button" aria-label="Editar saldo inicial" (click)="unlockInitial()">
             <mat-icon>edit</mat-icon>
           </button>
-        }
-        @if (initialLocked()) {
-          <mat-hint>Es el saldo con el que arrancó la cuenta. Para corregir el saldo de hoy, usá "Ajustar saldo".</mat-hint>
-        } @else if (id()) {
-          <mat-hint>Cambiarlo modifica el saldo de toda la historia de la cuenta. Para corregir el saldo de hoy, usá "Ajustar saldo".</mat-hint>
-        } @else {
-          <mat-hint>El saldo actual = saldo inicial + movimientos. Para deudas, usá un número negativo.</mat-hint>
-        }
-      </mat-form-field>
+        </div>
+        <p class="muted hint">Es el saldo con el que arrancó la cuenta. Para corregir el saldo de hoy, usá "Ajustar saldo", arriba.</p>
+      } @else {
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" class="initial">
+          <mat-label>Saldo inicial</mat-label>
+          <input #initialInput matInput name="initial" inputmode="decimal" autocomplete="off" [(ngModel)]="initialText" />
+          @if (id()) {
+            <mat-hint>Cambiarlo modifica el saldo de toda la historia de la cuenta. Para corregir el saldo de hoy, usá "Ajustar saldo", arriba.</mat-hint>
+          } @else {
+            <mat-hint>El saldo actual = saldo inicial + movimientos. Para deudas, usá un número negativo.</mat-hint>
+          }
+        </mat-form-field>
+      }
 
       @if (error()) { <p class="error">{{ error() }}</p> }
       <div class="actions">
         <button mat-flat-button type="submit" [disabled]="saving() || loading()">Guardar</button>
       </div>
     </form>
-
-    @if (id() && currentBalance() !== null) {
-      <div class="page form adjust">
-        <div class="section-title">Ajustar saldo</div>
-        <p class="muted hint">
-          Saldo en la app: <b>{{ currentBalanceText() }}</b>. Si no coincide con tu banco/billetera, escribí el saldo real y se registra la diferencia como "Ajuste".
-        </p>
-        <mat-form-field appearance="outline">
-          <mat-label>Saldo real hoy{{ type() === 'credit_card' ? ' (deuda en negativo)' : '' }}</mat-label>
-          <input matInput name="real" inputmode="decimal" autocomplete="off" [(ngModel)]="realText" />
-        </mat-form-field>
-        <button mat-stroked-button type="button" (click)="adjust()" [disabled]="saving()">Registrar ajuste</button>
-      </div>
-    }
   `,
   styles: `
     .currency { width: 100%; margin-bottom: 4px; }
@@ -128,9 +127,12 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
     mat-form-field { margin-top: 12px; }
     mat-slide-toggle { margin: 12px 0 4px; }
     .card-days { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .adjust { padding-top: 0; }
+    .adjust { padding-bottom: 8px; border-bottom: 1px solid var(--mat-sys-outline-variant); }
+    .after-adjust { padding-top: 8px; }
     .initial { margin-top: 20px; }
-    .initial.locked input { color: var(--mat-sys-on-surface-variant); }
+    .initial-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+    .initial-row .field-label { margin: 0; }
+    .initial-value { font: var(--mat-sys-title-medium); }
   `,
 })
 export class AccountForm implements OnInit {
@@ -147,6 +149,10 @@ export class AccountForm implements OnInit {
   /** En una cuenta existente el saldo inicial queda bloqueado hasta tocar el lápiz (lo habitual es ajustar). */
   private readonly initialUnlocked = signal(false);
   protected readonly initialLocked = computed(() => !!this.id() && !this.initialUnlocked());
+  protected readonly initialValueText = computed(() => formatMoney(parseAmount(this.initialText() || '0') ?? 0, this.currency()));
+  private readonly initialInput = viewChild<ElementRef<HTMLInputElement>>('initialInput');
+  private readonly injector = inject(Injector);
+  protected readonly adjustError = signal<string | null>(null);
   protected readonly rateText = signal('');
   protected readonly includeInTotal = signal(true);
   protected readonly isActive = signal(true);
@@ -233,19 +239,24 @@ export class AccountForm implements OnInit {
     }
   }
 
-  protected unlockInitial(input: HTMLInputElement) {
+  protected unlockInitial() {
     this.initialUnlocked.set(true);
-    setTimeout(() => {
-      input.focus();
-      input.select();
-    });
+    afterNextRender(
+      () => {
+        const el = this.initialInput()?.nativeElement;
+        el?.focus();
+        el?.select();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected async adjust() {
     const real = parseAmount(this.realText());
     const current = this.currentBalance();
     const id = this.id();
-    if (real === null) return this.error.set('Escribí el saldo real.');
+    if (real === null) return this.adjustError.set('Escribí el saldo real.');
+    this.adjustError.set(null);
     if (current === null || !id) return;
     const diff = Math.round((real - current) * 100) / 100;
     if (!diff) {
@@ -259,7 +270,7 @@ export class AccountForm implements OnInit {
       this.realText.set('');
       this.snack.open(`Ajuste registrado: ${formatMoney(diff, this.currency())}`, undefined, { duration: 3000 });
     } catch (e) {
-      this.error.set('No se pudo ajustar: ' + (e as Error).message);
+      this.adjustError.set('No se pudo ajustar: ' + (e as Error).message);
     } finally {
       this.saving.set(false);
     }
