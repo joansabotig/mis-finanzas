@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
@@ -20,6 +21,7 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
     MatButtonModule,
     MatButtonToggleModule,
     MatFormFieldModule,
+    MatIconModule,
     MatInputModule,
     MatProgressBarModule,
     MatSelectModule,
@@ -47,12 +49,6 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
       </mat-button-toggle-group>
       @if (id()) { <p class="muted hint">La moneda no se puede cambiar en una cuenta existente.</p> }
 
-      <mat-form-field appearance="outline" subscriptSizing="dynamic">
-        <mat-label>Saldo inicial</mat-label>
-        <input matInput name="initial" inputmode="decimal" autocomplete="off" [(ngModel)]="initialText" />
-        <mat-hint>El saldo actual = saldo inicial + movimientos. Para deudas, usá un número negativo.</mat-hint>
-      </mat-form-field>
-
       @if (type() === 'credit_card') {
         <div class="card-days">
           <mat-form-field appearance="outline">
@@ -79,6 +75,31 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
 
       <mat-slide-toggle name="total" [(ngModel)]="includeInTotal">Sumar al patrimonio total</mat-slide-toggle>
       <mat-slide-toggle name="active" [(ngModel)]="isActive">Cuenta activa</mat-slide-toggle>
+
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" class="initial" [class.locked]="initialLocked()">
+        <mat-label>Saldo inicial</mat-label>
+        <input
+          #initialInput
+          matInput
+          name="initial"
+          inputmode="decimal"
+          autocomplete="off"
+          [(ngModel)]="initialText"
+          [readonly]="initialLocked()"
+        />
+        @if (initialLocked()) {
+          <button matSuffix mat-icon-button type="button" aria-label="Editar saldo inicial" (click)="unlockInitial(initialInput)">
+            <mat-icon>edit</mat-icon>
+          </button>
+        }
+        @if (initialLocked()) {
+          <mat-hint>Es el saldo con el que arrancó la cuenta. Para corregir el saldo de hoy, usá "Ajustar saldo".</mat-hint>
+        } @else if (id()) {
+          <mat-hint>Cambiarlo modifica el saldo de toda la historia de la cuenta. Para corregir el saldo de hoy, usá "Ajustar saldo".</mat-hint>
+        } @else {
+          <mat-hint>El saldo actual = saldo inicial + movimientos. Para deudas, usá un número negativo.</mat-hint>
+        }
+      </mat-form-field>
 
       @if (error()) { <p class="error">{{ error() }}</p> }
       <div class="actions">
@@ -108,6 +129,8 @@ import { amountToInput, formatMoney, parseAmount } from '../../core/util/money';
     mat-slide-toggle { margin: 12px 0 4px; }
     .card-days { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     .adjust { padding-top: 0; }
+    .initial { margin-top: 20px; }
+    .initial.locked input { color: var(--mat-sys-on-surface-variant); }
   `,
 })
 export class AccountForm implements OnInit {
@@ -121,6 +144,9 @@ export class AccountForm implements OnInit {
   protected readonly type = signal<AccountType>('bank');
   protected readonly currency = signal<Currency>('ARS');
   protected readonly initialText = signal('0');
+  /** En una cuenta existente el saldo inicial queda bloqueado hasta tocar el lápiz (lo habitual es ajustar). */
+  private readonly initialUnlocked = signal(false);
+  protected readonly initialLocked = computed(() => !!this.id() && !this.initialUnlocked());
   protected readonly rateText = signal('');
   protected readonly includeInTotal = signal(true);
   protected readonly isActive = signal(true);
@@ -205,6 +231,14 @@ export class AccountForm implements OnInit {
     } finally {
       this.saving.set(false);
     }
+  }
+
+  protected unlockInitial(input: HTMLInputElement) {
+    this.initialUnlocked.set(true);
+    setTimeout(() => {
+      input.focus();
+      input.select();
+    });
   }
 
   protected async adjust() {
