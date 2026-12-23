@@ -1,4 +1,3 @@
-import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -10,17 +9,9 @@ import { Category, CATEGORY_GROUPS, TransactionRow } from '../../core/models';
 import { RateService } from '../../core/rate.service';
 import { addMonths, currentMonth, isMonth, monthLabel, monthRange } from '../../core/util/dates';
 import { isFiltered, isSelected, SELECT_ALL, SELECT_NONE, Selection, toggleSelected } from '../../core/util/selection';
+import { Bar, BarList } from '../../shared/bar-list';
 import { MoneyPipe } from '../../shared/money.pipe';
-
-interface Bar {
-  key: string;
-  label: string;
-  icon?: string | null;
-  value: number;
-  pct: number;
-  link?: Record<string, string>;
-  selected: boolean;
-}
+import { AveragesReport } from './averages';
 
 type View = 'cat' | 'grp' | 'acc';
 /** Cada lista de Reportes guarda su propia selección; 'inc' son las categorías de ingresos. */
@@ -30,10 +21,18 @@ const MONTHS_BACK = 6;
 
 @Component({
   selector: 'app-reports',
-  imports: [NgTemplateOutlet, RouterLink, MoneyPipe, MatButtonModule, MatButtonToggleModule, MatIconModule, MatProgressBarModule],
+  imports: [AveragesReport, BarList, RouterLink, MoneyPipe, MatButtonModule, MatButtonToggleModule, MatIconModule, MatProgressBarModule],
   template: `
-    @if (loading()) { <mat-progress-bar mode="indeterminate" /> }
+    @if (loading() && !averages()) { <mat-progress-bar mode="indeterminate" /> }
     <div class="page">
+      <mat-button-toggle-group class="view" [value]="averages() ? 'promedio' : 'mes'" (change)="setMode($event.value)">
+        <mat-button-toggle value="mes">Por mes</mat-button-toggle>
+        <mat-button-toggle value="promedio">Promedio habitual</mat-button-toggle>
+      </mat-button-toggle-group>
+
+      @if (averages()) {
+        <app-averages />
+      } @else {
       <div class="month">
         <button mat-icon-button aria-label="Mes anterior" (click)="go(-1)"><mat-icon>chevron_left</mat-icon></button>
         <span class="month-label">{{ label() }}</span>
@@ -59,41 +58,13 @@ const MONTHS_BACK = 6;
       </mat-button-toggle-group>
 
       @if (bars().length) {
-        <ng-container [ngTemplateOutlet]="list" [ngTemplateOutletContext]="{ title: 'Gastos', id: view(), rows: bars() }" />
+        <app-bar-list title="Gastos" [rows]="bars()" [action]="allLabel(view())" (actionClick)="toggleAll(view())" (toggled)="toggle(view(), $event.key)" />
       } @else if (!loading()) {
         <p class="empty">No hay gastos en {{ label() }}.</p>
       }
       @if (view() === 'cat' && incomeBars().length) {
-        <ng-container [ngTemplateOutlet]="list" [ngTemplateOutletContext]="{ title: 'Ingresos', id: 'inc', rows: incomeBars() }" />
+        <app-bar-list title="Ingresos" [income]="true" [rows]="incomeBars()" [action]="allLabel('inc')" (actionClick)="toggleAll('inc')" (toggled)="toggle('inc', $event.key)" />
       }
-
-      <ng-template #list let-title="title" let-id="id" let-rows="rows">
-        <div class="list-head">
-          <span class="section-title">{{ title }}</span>
-          <button mat-button type="button" (click)="toggleAll(id)">{{ isFiltered(id) ? 'Seleccionar todas' : 'Quitar todas' }}</button>
-        </div>
-        <div class="bars">
-          @for (b of rows; track b.key) {
-            <div class="bar" [class.off]="!b.selected">
-              <button type="button" class="bar-main" [attr.aria-pressed]="b.selected" (click)="toggle(id, b.key)">
-                <span class="bar-head">
-                  <mat-icon class="check">{{ b.selected ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
-                  @if (b.icon) { <mat-icon class="muted">{{ b.icon }}</mat-icon> }
-                  <span class="bar-label">{{ b.label }}</span>
-                  <span class="amount">{{ b.value | money: 'ARS' }}</span>
-                  <span class="pct muted">{{ b.selected ? b.pct + '%' : '—' }}</span>
-                </span>
-                <span class="track"><span class="fill" [class.income]="id === 'inc'" [style.width.%]="b.pct"></span></span>
-              </button>
-              @if (b.link) {
-                <a mat-icon-button class="go" routerLink="/movimientos" [queryParams]="b.link" [attr.aria-label]="'Ver movimientos de ' + b.label">
-                  <mat-icon>chevron_right</mat-icon>
-                </a>
-              }
-            </div>
-          }
-        </div>
-      </ng-template>
 
       <div class="section-title">Últimos {{ monthsBack }} meses</div>
       <div class="chart">
@@ -109,6 +80,7 @@ const MONTHS_BACK = 6;
       </div>
       <div class="legend muted"><span class="dot in"></span> Ingresos <span class="dot out"></span> Gastos</div>
       @if (usdNote()) { <p class="muted small">Los montos en USD se convierten a {{ rate() | money: 'ARS' }}.</p> }
+      }
     </div>
   `,
   styles: `
@@ -118,22 +90,6 @@ const MONTHS_BACK = 6;
     .totals div { display: flex; flex-direction: column; }
     .view { width: 100%; margin-bottom: 12px; }
     .view mat-button-toggle { flex: 1; }
-    .list-head { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
-    .list-head .section-title { margin: 0; }
-    .bars { display: flex; flex-direction: column; gap: 4px; }
-    .bar { display: flex; align-items: center; }
-    .bar-main { flex: 1; min-width: 0; padding: 6px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-    .bar .check { color: var(--mat-sys-primary); }
-    .bar.off .check, .bar.off .bar-label, .bar.off .amount { color: var(--mat-sys-outline); }
-    .bar.off .amount { text-decoration: line-through; }
-    .go { flex: none; margin-right: -12px; color: var(--mat-sys-on-surface-variant); }
-    .bar-head { display: flex; align-items: center; gap: 8px; }
-    .bar-head mat-icon { font-size: 20px; width: 20px; height: 20px; }
-    .bar-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .pct { width: 40px; text-align: right; font: var(--mat-sys-body-small); }
-    .track { display: block; height: 8px; border-radius: 4px; background: var(--mat-sys-surface-container-high); margin-top: 4px; overflow: hidden; }
-    .fill { display: block; height: 100%; border-radius: 4px; background: var(--mat-sys-primary); }
-    .fill.income { background: #1b873f; }
     .chart { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; height: 140px; align-items: end; margin-top: 8px; }
     .col { display: flex; flex-direction: column; align-items: center; height: 100%; color: inherit; text-decoration: none; }
     .col.current .m { font-weight: 700; color: var(--mat-sys-primary); }
@@ -149,12 +105,15 @@ const MONTHS_BACK = 6;
   `,
 })
 export class Reports {
+  /** Query params: ?mes=YYYY-MM y ?vista=promedio */
   readonly mes = input<string>();
+  readonly vista = input<string>();
   private readonly data = inject(DataService);
   private readonly rates = inject(RateService);
   private readonly router = inject(Router);
   protected readonly monthsBack = MONTHS_BACK;
 
+  protected readonly averages = computed(() => this.vista() === 'promedio');
   protected readonly month = computed(() => (isMonth(this.mes()) ? this.mes()! : currentMonth()));
   protected readonly label = computed(() => monthLabel(this.month()));
   protected readonly view = signal<View>('cat');
@@ -243,7 +202,15 @@ export class Reports {
     };
   }
 
-  protected isFiltered(list: ListId) {
+  protected allLabel(list: ListId) {
+    return this.isFiltered(list) ? 'Seleccionar todas' : 'Quitar todas';
+  }
+
+  protected setMode(mode: 'mes' | 'promedio') {
+    this.router.navigate([], { queryParams: { vista: mode === 'promedio' ? mode : null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
+
+  private isFiltered(list: ListId) {
     return isFiltered(this.selections()[list]);
   }
 

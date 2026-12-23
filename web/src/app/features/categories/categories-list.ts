@@ -5,7 +5,7 @@ import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { DataService } from '../../core/data.service';
-import { Category, CATEGORY_GROUPS, CategoryKind } from '../../core/models';
+import { Category, CATEGORY_GROUPS, CategoryKind, isHabitual } from '../../core/models';
 
 @Component({
   selector: 'app-categories-list',
@@ -26,7 +26,7 @@ import { Category, CATEGORY_GROUPS, CategoryKind } from '../../core/models';
             <mat-icon [class.inactive]="!c.is_active">{{ c.icon || 'label' }}</mat-icon>
             <span class="grow" [class.inactive]="!c.is_active">
               <span class="main">{{ c.name }}</span>
-              <span class="sub">{{ groupLabel(c) }}@if (!c.is_active) { · desactivada }</span>
+              <span class="sub">{{ groupLabel(c) }}@if (!isHabitual(c)) { · extraordinaria }@if (!c.is_active) { · desactivada }</span>
             </span>
             <mat-icon class="muted">chevron_right</mat-icon>
           </a>
@@ -48,6 +48,7 @@ import { Category, CATEGORY_GROUPS, CategoryKind } from '../../core/models';
 })
 export class CategoriesList implements OnInit {
   private readonly data = inject(DataService);
+  protected readonly isHabitual = isHabitual;
   protected readonly kind = signal<CategoryKind>('expense');
   private readonly all = signal<Category[]>([]);
   protected readonly loading = signal(true);

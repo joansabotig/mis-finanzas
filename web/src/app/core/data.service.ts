@@ -101,6 +101,10 @@ export class DataService {
     unwrap(await (id ? this.sb.from('categories').update(c).eq('id', id) : this.sb.from('categories').insert(c)));
   }
 
+  async setCategoryHabitual(id: string, is_habitual: boolean): Promise<void> {
+    unwrap(await this.sb.from('categories').update({ is_habitual }).eq('id', id));
+  }
+
   // ---------- Movimientos ----------
   async transactions(f: TransactionFilter): Promise<TransactionRow[]> {
     let q = this.sb

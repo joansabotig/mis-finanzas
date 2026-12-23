@@ -11,7 +11,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { DataService } from '../../core/data.service';
-import { CATEGORY_GROUPS, CategoryGroup, CategoryKind } from '../../core/models';
+import { CATEGORY_GROUPS, CategoryGroup, CategoryKind, isHabitual } from '../../core/models';
 import { injectGoBack } from '../../core/nav';
 
 /** Íconos de Material Icons sugeridos para categorías. */
@@ -68,6 +68,11 @@ const ICONS = [
         }
       </div>
 
+      <mat-slide-toggle name="habitual" [(ngModel)]="habitual">Habitual</mat-slide-toggle>
+      <p class="muted hint">
+        Activala si es {{ kind() === 'income' ? 'un ingreso' : 'un gasto' }} de todos los meses. Las extraordinarias no entran en el promedio de Reportes.
+      </p>
+
       <mat-slide-toggle name="active" [(ngModel)]="isActive">Categoría activa</mat-slide-toggle>
 
       @if (error()) { <p class="error">{{ error() }}</p> }
@@ -82,6 +87,7 @@ const ICONS = [
     .icons { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 16px; }
     .icons .selected { background: var(--mat-sys-primary-container); color: var(--mat-sys-on-primary-container); }
     mat-slide-toggle { margin: 4px 0; }
+    .hint { margin: 0 0 12px; font: var(--mat-sys-body-small); }
   `,
 })
 export class CategoryForm implements OnInit {
@@ -100,6 +106,8 @@ export class CategoryForm implements OnInit {
   protected readonly grp = signal<CategoryGroup | null>('variable');
   protected readonly icon = signal<string>('more_horiz');
   protected readonly isActive = signal(true);
+  protected readonly habitual = signal(true);
+  private hasHabitual = false;
   private color: string | null = null;
 
   protected readonly loading = signal(false);
@@ -123,6 +131,8 @@ export class CategoryForm implements OnInit {
       this.grp.set(c.grp);
       this.icon.set(c.icon ?? 'more_horiz');
       this.isActive.set(c.is_active);
+      this.habitual.set(isHabitual(c));
+      this.hasHabitual = c.is_habitual !== undefined;
       this.color = c.color;
     } catch (e) {
       this.error.set('Error cargando la categoría: ' + (e as Error).message);
@@ -144,12 +154,20 @@ export class CategoryForm implements OnInit {
         icon: this.icon(),
         color: this.color,
         is_active: this.isActive(),
+        // Sin la migración 6 la columna no existe: se manda solo si ya vino o si hace falta.
+        ...(this.hasHabitual || !this.habitual() ? { is_habitual: this.habitual() } : {}),
       });
       this.snack.open('Categoría guardada', undefined, { duration: 2000 });
       this.goBack('/categorias');
     } catch (e) {
       const msg = (e as Error).message;
-      this.error.set(msg.includes('duplicate') ? 'Ya existe una categoría con ese nombre.' : 'No se pudo guardar: ' + msg);
+      this.error.set(
+        msg.includes('duplicate')
+          ? 'Ya existe una categoría con ese nombre.'
+          : msg.includes('is_habitual')
+            ? 'Falta aplicar la migración 6 en Supabase (ver SETUP.md).'
+            : 'No se pudo guardar: ' + msg,
+      );
     } finally {
       this.saving.set(false);
     }

@@ -123,6 +123,10 @@ Qué quedó configurado (por si hay que rehacerlo o cambiar de dominio):
 - **Backup**: *Más → Seguridad y datos → Descargar backup* (JSON). Restaurar reemplaza todos los datos en una sola transacción.
 - **Pendiente tuyo**: verificación en dos pasos en tus cuentas de Supabase, GitHub, Google, Cloudflare y Brevo.
 
+## 10. Migración 6: categorías habituales y extraordinarias
+
+Agrega a cada categoría la marca **habitual / extraordinaria**, que usa *Reportes → Promedio habitual*. Es aditiva y se puede correr más de una vez. Pegá [supabase/migrations/20261223000000_categorias_habituales.sql](supabase/migrations/20261223000000_categorias_habituales.sql) en el SQL Editor → **Run**. Sin ella la app anda igual, pero no deja cambiar la marca y todas cuentan como habituales.
+
 ## Notas
 
 - **Supabase pausa proyectos gratis tras 7 días sin uso.** Si pasa, se reactiva desde el panel con un clic.

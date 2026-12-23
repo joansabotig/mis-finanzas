@@ -60,6 +60,13 @@ export interface Category {
   icon: string | null;
   color: string | null;
   is_active: boolean;
+  /** Entra en el promedio mensual de Reportes (requiere la migración 6; sin ella no viene). */
+  is_habitual?: boolean;
+}
+
+/** Sin el dato se considera habitual, igual que el valor por defecto en la base. */
+export function isHabitual(c: Pick<Category, 'is_habitual'> | undefined): boolean {
+  return c?.is_habitual ?? true;
 }
 
 export interface Transaction {
