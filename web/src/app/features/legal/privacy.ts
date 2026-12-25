@@ -21,6 +21,7 @@ import { AuthService } from '../../core/auth.service';
       <ul>
         <li><b>Datos de tu cuenta:</b> email y, si entrás con Google, tu nombre y foto de perfil que Google comparte al iniciar sesión.</li>
         <li><b>Lo que cargás vos:</b> cuentas, saldos, movimientos, categorías, tarjetas y gastos fijos.</li>
+        <li><b>Si activás los avisos:</b> la dirección que tu navegador genera para recibir notificaciones en ese dispositivo.</li>
         <li>No pedimos ni guardamos claves de bancos, números de tarjeta ni documentos.</li>
       </ul>
 
@@ -31,10 +32,10 @@ import { AuthService } from '../../core/auth.service';
       <p>Solo vos. Cada registro está asociado a tu usuario y la base de datos aplica reglas de seguridad por fila: ningún otro usuario puede leer ni modificar tus datos.</p>
 
       <h2>Dónde se guardan</h2>
-      <p>En <a href="https://supabase.com" target="_blank" rel="noopener">Supabase</a> (base de datos PostgreSQL en servidores de São Paulo, Brasil). La app se publica en Cloudflare. La cotización del dólar se consulta a dolarapi.com sin enviar datos tuyos.</p>
+      <p>En <a href="https://supabase.com" target="_blank" rel="noopener">Supabase</a> (base de datos PostgreSQL en servidores de São Paulo, Brasil). La app se publica en Cloudflare. La cotización del dólar se consulta a dolarapi.com sin enviar datos tuyos. Si activás los avisos, el mensaje viaja cifrado por el servicio de notificaciones de tu navegador (Google, Apple, Mozilla o Microsoft), que no puede leerlo.</p>
 
       <h2>Datos en tu dispositivo</h2>
-      <p>El navegador guarda tu sesión iniciada y algunas preferencias (por ejemplo, la última cuenta que usaste). No usamos cookies de publicidad ni de seguimiento.</p>
+      <p>El navegador guarda tu sesión iniciada y algunas preferencias (por ejemplo, la última cuenta que usaste). También guarda una copia de los últimos datos que viste y lo que cargues sin conexión, para que la app funcione sin internet; la copia se borra al cerrar sesión. No usamos cookies de publicidad ni de seguimiento.</p>
 
       <h2>Tus derechos</h2>
       <p>
@@ -57,5 +58,5 @@ import { AuthService } from '../../core/auth.service';
 export class Privacy {
   protected readonly auth = inject(AuthService);
   protected readonly contact = environment.contactEmail;
-  protected readonly updated = '24 de noviembre de 2026';
+  protected readonly updated = '25 de diciembre de 2026';
 }

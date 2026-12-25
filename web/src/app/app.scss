@@ -18,6 +18,28 @@ mat-toolbar {
   flex: 1;
 }
 
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 608px;
+  margin: 8px auto 0;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--mat-sys-secondary-container);
+  color: var(--mat-sys-on-secondary-container);
+  font: var(--mat-sys-body-small);
+
+  span {
+    flex: 1;
+  }
+
+  &.bad {
+    background: var(--mat-sys-error-container);
+    color: var(--mat-sys-on-error-container);
+  }
+}
+
 main {
   padding-bottom: env(safe-area-inset-bottom);
 }

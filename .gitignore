@@ -8,3 +8,7 @@ supabase/seed.local.sql
 # Varios
 .DS_Store
 Thumbs.db
+
+# Claves de los avisos y estado local de la CLI de Supabase
+*.local.env
+supabase/.temp/

@@ -1,5 +1,6 @@
 import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatChipsModule } from '@angular/material/chips';
@@ -8,6 +9,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { DataService } from '../../core/data.service';
 import { AccountBalance, Category, TransactionInput } from '../../core/models';
@@ -16,6 +18,7 @@ import { prefs } from '../../core/prefs';
 import { RateService } from '../../core/rate.service';
 import { isMonth, monthLabel, todayIso } from '../../core/util/dates';
 import { amountError, amountToInput, formatMoney, parseAmount } from '../../core/util/money';
+import { exactSuggestion, matchSuggestions, Suggestion } from '../../core/util/suggestions';
 import { MoneyPipe } from '../../shared/money.pipe';
 
 type FormType = 'expense' | 'income' | 'transfer';
@@ -27,6 +30,7 @@ const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12, 18, 24];
   imports: [
     FormsModule,
     MoneyPipe,
+    MatAutocompleteModule,
     MatButtonModule,
     MatButtonToggleModule,
     MatChipsModule,
@@ -35,6 +39,7 @@ const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12, 18, 24];
     MatInputModule,
     MatProgressBarModule,
     MatSelectModule,
+    MatSlideToggleModule,
   ],
   template: `
     @if (loading()) { <mat-progress-bar mode="indeterminate" /> }
@@ -64,9 +69,25 @@ const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12, 18, 24];
         }
       </mat-form-field>
 
+      <!-- Va arriba: si ya la usaste, completa sola la cuenta y la categoría. -->
+      <mat-form-field appearance="outline" class="desc" subscriptSizing="dynamic">
+        <mat-label>Descripción (opcional)</mat-label>
+        <input matInput name="description" autocomplete="off" [ngModel]="description()" (ngModelChange)="onDescription($event)" [matAutocomplete]="auto" />
+        <mat-autocomplete #auto="matAutocomplete" (optionSelected)="pick($event.option.value)" [displayWith]="showDescription">
+          @for (s of suggestions(); track s.key) {
+            <mat-option [value]="s">
+              <span class="option">
+                <span class="option-name">{{ s.description }}</span>
+                <span class="muted option-info">{{ describe(s) }}</span>
+              </span>
+            </mat-option>
+          }
+        </mat-autocomplete>
+      </mat-form-field>
+
       <mat-form-field appearance="outline">
         <mat-label>{{ type() === 'transfer' ? 'Desde' : type() === 'expense' ? 'Pagado con' : 'Cuenta' }}</mat-label>
-        <mat-select name="account" [(ngModel)]="accountId" required>
+        <mat-select name="account" [ngModel]="accountId()" (ngModelChange)="chooseAccount($event)" required>
           @for (a of accounts(); track a.id) {
             <mat-option [value]="a.id">{{ a.name }} · {{ a.balance | money: a.currency }}</mat-option>
           }
@@ -105,7 +126,7 @@ const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12, 18, 24];
         }
 
         <div class="field-label">Categoría</div>
-        <mat-chip-listbox aria-label="Categoría" [value]="categoryId()" (change)="categoryId.set($event.value ?? null)">
+        <mat-chip-listbox aria-label="Categoría" [value]="categoryId()" (change)="chooseCategory($event.value ?? null)">
           @for (c of visibleCategories(); track c.id) {
             <mat-chip-option [value]="c.id">
               @if (c.icon) { <mat-icon matChipAvatar>{{ c.icon }}</mat-icon> }
@@ -115,15 +136,15 @@ const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12, 18, 24];
         </mat-chip-listbox>
       }
 
-      <mat-form-field appearance="outline" class="desc">
-        <mat-label>Descripción (opcional)</mat-label>
-        <input matInput name="description" autocomplete="off" [(ngModel)]="description" />
-      </mat-form-field>
-
       <mat-form-field appearance="outline">
         <mat-label>{{ installments() > 1 ? 'Fecha de la primera cuota' : 'Fecha' }}</mat-label>
         <input matInput type="date" name="date" [(ngModel)]="date" required />
       </mat-form-field>
+
+      @if (type() !== 'transfer' && !recurringId() && !unsupported()) {
+        <mat-slide-toggle name="oneOff" [(ngModel)]="oneOff">{{ type() === 'income' ? 'Ingreso' : 'Gasto' }} puntual</mat-slide-toggle>
+        <p class="muted hint">Activalo si fue de una sola vez (un cumpleaños, un celular). No entra en tu promedio habitual.</p>
+      }
 
       @if (error()) { <p class="error">{{ error() }}</p> }
 
@@ -148,7 +169,11 @@ const INSTALLMENT_OPTIONS = [1, 2, 3, 6, 9, 12, 18, 24];
     .amount { margin-bottom: 12px; }
     .amount input { font-size: 28px; }
     mat-chip-listbox { margin-bottom: 16px; }
-    .desc { margin-top: 4px; }
+    .desc { margin-bottom: 20px; }
+    .option { display: flex; flex-direction: column; line-height: 1.25; }
+    .option-info { font: var(--mat-sys-body-small); }
+    mat-slide-toggle { margin: 4px 0; }
+    .hint { margin: 0 0 12px; font: var(--mat-sys-body-small); }
     .delete { color: var(--mat-sys-error); }
     .all { width: 100%; margin-top: 8px; }
     .banner { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px;
@@ -182,7 +207,22 @@ export class TransactionForm implements OnInit {
   protected readonly date = signal(todayIso());
   protected readonly installments = signal(1);
 
-  private readonly recurringId = signal<string | null>(null);
+  protected readonly oneOff = signal(false);
+  /** La marca ya venía en el movimiento: hay que mandarla aunque sea false. */
+  private hadOneOff = false;
+
+  private readonly allSuggestions = signal<Suggestion[]>([]);
+  protected readonly suggestions = computed(() => {
+    if (this.type() === 'transfer' || this.recurringId()) return [];
+    const found = matchSuggestions(this.allSuggestions(), this.type(), this.description());
+    // Si ya está escrita igual, no hace falta ofrecerla.
+    return found.length === 1 && found[0].description === this.description() ? [] : found;
+  });
+  /** Lo elegido a mano no lo pisa una sugerencia. */
+  private accountTouched = false;
+  private categoryTouched = false;
+
+  protected readonly recurringId = signal<string | null>(null);
   protected readonly recurringName = signal<string | null>(null);
   protected readonly period = signal<string | null>(null);
   protected readonly installmentGroup = signal<string | null>(null);
@@ -227,6 +267,7 @@ export class TransactionForm implements OnInit {
       this.accounts.set(accounts);
       this.categories.set(categories);
       this.rates.current().then((r) => this.rate.set(r.rate));
+      this.data.suggestions().then((s) => this.allSuggestions.set(s)).catch(() => undefined);
 
       const id = this.id();
       if (id) await this.loadExisting(id);
@@ -249,6 +290,8 @@ export class TransactionForm implements OnInit {
     this.categoryId.set(t.category_id);
     this.description.set(t.description ?? '');
     this.date.set(t.date);
+    this.oneOff.set(!!t.is_one_off);
+    this.hadOneOff = !!t.is_one_off;
     this.recurringId.set(t.recurring_id);
     this.period.set(t.period);
     if (t.installment_group) {
@@ -283,6 +326,7 @@ export class TransactionForm implements OnInit {
       return;
     }
     this.accountId.set(this.defaultAccount(this.type()));
+    this.accountTouched = !!this.cuenta() && this.accountId() === this.cuenta();
     if (this.type() === 'transfer' && this.hacia()) {
       this.toAccountId.set(this.hacia()!);
       if (this.toAccount()?.type === 'credit_card') this.description.set(`Pago ${this.toAccount()!.name}`);
@@ -291,9 +335,53 @@ export class TransactionForm implements OnInit {
     if (monto > 0) this.amountText.set(amountToInput(monto));
   }
 
+  protected chooseAccount(id: string) {
+    this.accountTouched = true;
+    this.accountId.set(id);
+  }
+
+  protected chooseCategory(id: string | null) {
+    this.categoryTouched = !!id;
+    this.categoryId.set(id);
+  }
+
+  /** El autocompletado manda el texto escrito o, al elegir, la sugerencia entera. */
+  protected onDescription(value: string | Suggestion) {
+    if (typeof value !== 'string') return;
+    this.description.set(value);
+    if (this.id() || this.recurringId() || this.type() === 'transfer') return;
+    const s = exactSuggestion(this.allSuggestions(), this.type(), value);
+    if (s) this.apply(s, false);
+  }
+
+  protected pick(s: Suggestion) {
+    this.description.set(s.description);
+    this.apply(s, !this.id());
+  }
+
+  /** Completa categoría y cuenta; con `force` también si ya se habían elegido. */
+  private apply(s: Suggestion, force: boolean) {
+    if ((force || !this.categoryTouched) && this.visibleCategories().some((c) => c.id === s.categoryId)) this.categoryId.set(s.categoryId);
+    if ((force || !this.accountTouched) && !this.id() && this.accounts().some((a) => a.id === s.accountId)) this.accountId.set(s.accountId);
+  }
+
+  protected readonly showDescription = (v: Suggestion | string | null) => (typeof v === 'string' ? v : (v?.description ?? ''));
+
+  protected describe(s: Suggestion): string {
+    const account = this.accounts().find((a) => a.id === s.accountId);
+    return [
+      this.categories().find((c) => c.id === s.categoryId)?.name,
+      account?.name,
+      'última vez ' + formatMoney(s.amount, account?.currency ?? 'ARS'),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
   protected setType(t: FormType) {
     this.type.set(t);
     this.categoryId.set(null);
+    this.categoryTouched = false;
     this.installments.set(1);
     if (!this.id()) this.accountId.set(this.defaultAccount(t));
   }
@@ -351,15 +439,24 @@ export class TransactionForm implements OnInit {
       input.recurring_id = this.recurringId();
       input.period = this.period();
     }
+    // Sin la migración 7 no existe la columna: solo se manda si hace falta.
+    const oneOff = this.oneOff() && type !== 'transfer' && !this.recurringId();
+    if (oneOff || this.hadOneOff) input.is_one_off = oneOff;
 
     this.error.set(null);
     this.saving.set(true);
     try {
-      if (!this.id() && this.installments() > 1) await this.data.createInstallments(input, this.installments());
-      else await this.data.saveTransaction(this.id(), input);
+      const result =
+        !this.id() && this.installments() > 1
+          ? await this.data.createInstallments(input, this.installments())
+          : await this.data.saveTransaction(this.id(), input);
       if (!this.id()) prefs.rememberUse(type, accountId, input.category_id);
       this.rates.invalidate();
-      this.snack.open(this.id() ? 'Movimiento actualizado' : 'Movimiento guardado', undefined, { duration: 2000 });
+      if (result === 'queued') {
+        this.snack.open('Sin conexión: quedó guardado acá y se sube solo cuando vuelva internet.', 'OK', { duration: 6000 });
+      } else {
+        this.snack.open(this.id() ? 'Movimiento actualizado' : 'Movimiento guardado', undefined, { duration: 2000 });
+      }
       this.goBack(this.recurringId() ? '/fijos' : '/movimientos');
     } catch (e) {
       const msg = (e as Error).message;
@@ -368,7 +465,9 @@ export class TransactionForm implements OnInit {
           ? 'Para cargar cuotas falta aplicar la migración 2 en Supabase (ver SETUP.md).'
           : msg.includes('amount_sign')
             ? `Para marcar fijos en $0 falta aplicar la migración 3 en Supabase (ver SETUP.md). Detalle: ${msg}`
-            : 'No se pudo guardar: ' + msg,
+            : msg.includes('is_one_off')
+              ? 'Para marcar gastos puntuales falta aplicar la migración 7 en Supabase (ver SETUP.md §11).'
+              : 'No se pudo guardar: ' + msg,
       );
     } finally {
       this.saving.set(false);

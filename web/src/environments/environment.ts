@@ -12,4 +12,6 @@ export const environment = {
   turnstileSiteKey: '0x4AAAAAAGTN10mrJmKjYo_S',
   /** Email de contacto que se muestra en la política de privacidad (vacío = no se muestra). */
   contactEmail: '',
+  /** Clave pública de los avisos (Web Push). La privada es un secreto de la Edge Function "avisos". */
+  vapidPublicKey: 'BOTGItlHWztcl8AZ_yhDsullfz6piLNjwG6Gsv3asKX_a-H6wn4i2gEX22AKuRZ4mL5OSL-PJiKDdJ5gRY9uzUI',
 };

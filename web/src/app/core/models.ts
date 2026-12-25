@@ -85,6 +85,8 @@ export interface Transaction {
   installment_group?: string | null;
   installment_number?: number | null;
   installment_total?: number | null;
+  /** De una sola vez: no entra en el promedio habitual (requiere la migración 7; sin ella no viene). */
+  is_one_off?: boolean;
 }
 
 export interface RecurringItem {
@@ -104,6 +106,8 @@ export interface TransactionRow extends Transaction {
   category: { name: string; icon: string | null } | null;
   account: { name: string; currency: Currency; type: AccountType } | null;
   to_account: { name: string; currency: Currency; type: AccountType } | null;
+  /** Cargado sin internet y todavía sin subir. */
+  pending?: { entryId: string; error?: string };
 }
 
 export type TransactionInput = Pick<Transaction, 'date' | 'type' | 'account_id' | 'amount' | 'category_id' | 'description'> &
@@ -117,6 +121,7 @@ export type TransactionInput = Pick<Transaction, 'date' | 'type' | 'account_id' 
       | 'installment_group'
       | 'installment_number'
       | 'installment_total'
+      | 'is_one_off'
     >
   >;
 

@@ -63,11 +63,36 @@
     {
       "name": "Nuevo gasto",
       "short_name": "Gasto",
-      "url": "./movimientos/nuevo",
+      "url": "./movimientos/nuevo?tipo=expense",
       "icons": [
         {
           "src": "icons/icon-96x96.png",
-          "sizes": "96x96"
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Nuevo ingreso",
+      "short_name": "Ingreso",
+      "url": "./movimientos/nuevo?tipo=income",
+      "icons": [
+        {
+          "src": "icons/icon-96x96.png",
+          "sizes": "96x96",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Transferencia",
+      "short_name": "Transferir",
+      "url": "./movimientos/nuevo?tipo=transfer",
+      "icons": [
+        {
+          "src": "icons/icon-96x96.png",
+          "sizes": "96x96",
+          "type": "image/png"
         }
       ]
     },
@@ -78,9 +103,11 @@
       "icons": [
         {
           "src": "icons/icon-96x96.png",
-          "sizes": "96x96"
+          "sizes": "96x96",
+          "type": "image/png"
         }
       ]
     }
-  ]
+  ],
+  "id": "/"
 }

@@ -58,6 +58,23 @@ const MONTHS = 6;
         <app-bar-list title="Ingresos por mes" [income]="true" [rows]="incomeBars()" (toggled)="toggleCategory($event)" />
       }
 
+      @if (bigOnes().length) {
+        <div class="section-title">Gastos grandes que suben tu promedio</div>
+        <p class="muted small hint">Tocá los que fueron de una sola vez para sacarlos. Quedan marcados como puntuales.</p>
+        <div class="months">
+          @for (t of bigOnes(); track t.id) {
+            <button type="button" class="month" [class.off]="t.is_one_off" [attr.aria-pressed]="!t.is_one_off" (click)="toggleOneOff(t)">
+              <mat-icon class="check">{{ t.is_one_off ? 'radio_button_unchecked' : 'check_circle' }}</mat-icon>
+              <span class="name">
+                {{ t.description || t.category?.name || 'Sin descripción' }}
+                <span class="muted small">{{ t.date.slice(8) }}/{{ t.date.slice(5, 7) }} · {{ t.category?.name ?? 'Sin categoría' }}{{ t.is_one_off ? ' · puntual' : '' }}</span>
+              </span>
+              <span class="nums"><span>{{ ars(t) | money: 'ARS' }}</span></span>
+            </button>
+          }
+        </div>
+      }
+
       <div class="section-title">Meses del promedio</div>
       <p class="muted small hint">Montos habituales. Tocá un mes para sacarlo si no lo tenés completo.</p>
       <div class="months">
@@ -116,10 +133,11 @@ export class AveragesReport implements OnInit {
 
   /** Sin categoría solo se considera habitual si es un gasto fijo. */
   private habitual(t: TransactionRow): boolean {
+    if (t.is_one_off) return false;
     return t.category_id ? isHabitual(this.catById().get(t.category_id)) : !!t.recurring_id;
   }
 
-  private ars(t: TransactionRow) {
+  protected ars(t: TransactionRow) {
     return t.account?.currency === 'USD' ? t.amount * this.rate() : t.amount;
   }
 
@@ -149,6 +167,30 @@ export class AveragesReport implements OnInit {
   protected readonly usd = computed(() => this.txs().some((t) => t.account?.currency === 'USD'));
 
   protected readonly expenseBars = computed(() => this.bars('expense', this.avg().expense));
+  /**
+   * Gastos que por sí solos pesan al menos un 5% del gasto habitual de un mes, más los ya
+   * marcados como puntuales (para poder volver atrás). Los fijos y las categorías
+   * extraordinarias no aparecen: ya se resuelven de otra forma.
+   */
+  protected readonly bigOnes = computed(() => {
+    const used = new Set(this.used().map((m) => m.month));
+    const min = this.baseExpense() * 0.05;
+    return this.txs()
+      .filter((t) => t.type === 'expense' && !t.pending && !t.recurring_id && used.has(t.date.slice(0, 7)))
+      .filter((t) => isHabitual(t.category_id ? this.catById().get(t.category_id) : undefined))
+      .filter((t) => this.catById().get(t.category_id ?? '')?.grp !== 'fijo' || t.is_one_off || this.ars(t) >= min * 4)
+      .filter((t) => t.is_one_off || this.ars(t) >= min)
+      .sort((a, b) => this.ars(b) - this.ars(a))
+      .slice(0, 8);
+  });
+  /** Gasto habitual mensual contando los puntuales: así la lista no cambia al tocarla. */
+  private readonly baseExpense = computed(() => {
+    const used = new Set(this.used().map((m) => m.month));
+    const rows = this.txs().filter(
+      (t) => t.type === 'expense' && used.has(t.date.slice(0, 7)) && isHabitual(t.category_id ? this.catById().get(t.category_id) : undefined),
+    );
+    return used.size ? rows.reduce((s, t) => s + this.ars(t), 0) / used.size : 0;
+  });
   protected readonly incomeBars = computed(() => this.bars('income', this.avg().income));
 
   private bars(type: 'income' | 'expense', total: number): Bar[] {
@@ -157,18 +199,20 @@ export class AveragesReport implements OnInit {
     for (const t of this.txs()) {
       if (t.type !== type || !used.has(t.date.slice(0, 7))) continue;
       const selected = this.habitual(t);
-      const key = t.category_id ?? (selected ? 'fijos' : 'none');
+      // Los puntuales de una categoría habitual van aparte, para que la barra muestre lo que se promedia.
+      const oneOff = !!t.is_one_off && isHabitual(t.category_id ? this.catById().get(t.category_id) : undefined);
+      const key = oneOff ? 'puntuales' : (t.category_id ?? (selected ? 'fijos' : 'none'));
       let bar = groups.get(key);
       if (!bar) {
         bar = {
           key,
-          label: t.category?.name ?? (selected ? 'Fijos sin categoría' : 'Sin categoría'),
-          icon: t.category?.icon,
+          label: oneOff ? 'Puntuales' : t.category?.name ?? (selected ? 'Fijos sin categoría' : 'Sin categoría'),
+          icon: oneOff ? 'event_busy' : t.category?.icon,
           value: 0,
           pct: 0,
           selected,
-          fixed: !t.category_id,
-          link: t.category_id ? { cat: t.category_id, todo: '1' } : undefined,
+          fixed: oneOff || !t.category_id,
+          link: t.category_id && !oneOff ? { cat: t.category_id, todo: '1' } : undefined,
         };
         groups.set(key, bar);
       }
@@ -230,6 +274,27 @@ export class AveragesReport implements OnInit {
         { duration: 6000 },
       );
     }
+  }
+
+  protected async toggleOneOff(t: TransactionRow) {
+    const value = !t.is_one_off;
+    this.setOneOff(t, value);
+    try {
+      await this.data.setOneOff(t, value);
+    } catch (e) {
+      this.setOneOff(t, !value);
+      const msg = (e as Error).message;
+      this.snack.open(
+        msg.includes('is_one_off') ? 'Falta aplicar la migración 7 en Supabase (ver SETUP.md §11).' : 'No se pudo guardar: ' + msg,
+        'OK',
+        { duration: 6000 },
+      );
+    }
+  }
+
+  private setOneOff(t: TransactionRow, value: boolean) {
+    const same = (x: TransactionRow) => (t.installment_group ? x.installment_group === t.installment_group : x.id === t.id);
+    this.txs.update((ts) => ts.map((x) => (same(x) ? { ...x, is_one_off: value } : x)));
   }
 
   private setHabitual(id: string, value: boolean) {

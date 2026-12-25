@@ -185,7 +185,8 @@ create table savings_goals (
 - [x] Importador del historial de la planilla (`tools/import-excel`).
 - [x] Exportar movimientos a CSV.
 - [ ] Presupuesto mensual por categoría con aviso al pasarse.
-- [ ] Proyección mensual + metas de ahorro (la tabla `savings_goals` ya existe).
+- [x] Proyección de cierre del mes en Inicio y gastos puntuales fuera del promedio.
+- [ ] Metas de ahorro (la tabla `savings_goals` ya existe).
 - [ ] Rendimiento estimado de inversiones (el % mensual por cuenta ya se guarda).
 - [ ] Consumos en dólares dentro de la tarjeta (resumen en ARS + USD).
 - [ ] Backup semanal automático con GitHub Actions.
@@ -199,7 +200,8 @@ create table savings_goals (
 - [ ] Borrar la cuenta y descargar los datos desde la app (derechos de acceso y supresión).
 - [ ] Límites del plan gratis de Supabase (500 MB, 50.000 usuarios activos/mes) → plan pago al crecer.
 - [ ] Modelo de negocio: freemium (gratis con lo básico; premium con importación de resúmenes, presupuestos, cuentas compartidas en pareja).
-- [ ] Modo offline (cola en IndexedDB), recordatorios push de vencimientos, Play Store (TWA).
+- [x] Modo sin conexión (ver y cargar) y avisos de vencimientos por notificación.
+- [ ] Play Store (TWA).
 
 ---
 

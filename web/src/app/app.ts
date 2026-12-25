@@ -7,7 +7,10 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatToolbarModule } from '@angular/material/toolbar';
 import { filter } from 'rxjs';
 import { AuthService } from './core/auth.service';
+import { DataService } from './core/data.service';
 import { injectGoBack } from './core/nav';
+import { OutboxService } from './core/outbox.service';
+import { SupabaseService } from './core/supabase.service';
 
 interface RouteInfo {
   title: string;
@@ -23,6 +26,9 @@ interface RouteInfo {
 })
 export class App {
   protected readonly auth = inject(AuthService);
+  protected readonly offline = inject(SupabaseService).offline;
+  protected readonly outbox = inject(OutboxService);
+  private readonly data = inject(DataService);
   private readonly router = inject(Router);
   private readonly snack = inject(MatSnackBar);
   private readonly goBack = injectGoBack();
@@ -43,6 +49,14 @@ export class App {
       this.route.set({ title: 'Mis Finanzas', ...(snap.data as Partial<RouteInfo>) });
     });
 
+    // Lo cargado sin internet se sube solo; y se deja guardado lo necesario para la próxima vez sin señal.
+    this.auth.ready.then(() => {
+      this.outbox.start((n) => this.uploaded(n));
+      setTimeout(async () => {
+        if (navigator.onLine && this.auth.session() && !(await this.auth.needsSecondFactor())) this.data.warmUp();
+      }, 5000);
+    });
+
     // Cuando Cloudflare publica una versión nueva, el service worker la baja y avisamos.
     const sw = inject(SwUpdate);
     if (sw.isEnabled) {
@@ -53,6 +67,16 @@ export class App {
           .subscribe(() => document.location.reload());
       });
     }
+  }
+
+  private uploaded(n: number) {
+    this.snack.open(n === 1 ? 'Se subió lo que cargaste sin conexión' : `Se subieron ${n} cargas hechas sin conexión`, undefined, { duration: 4000 });
+  }
+
+  protected async upload() {
+    const n = await this.outbox.flush(true);
+    if (n) this.uploaded(n);
+    else this.snack.open('Todavía no se pudo subir. Se reintenta solo.', undefined, { duration: 4000 });
   }
 
   protected back() {

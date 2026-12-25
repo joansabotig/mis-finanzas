@@ -1,5 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { Session } from '@supabase/supabase-js';
+import { DATA_CACHE } from './offline-fetch';
+import { OutboxService } from './outbox.service';
 import { SupabaseService } from './supabase.service';
 
 /** Traduce los errores más comunes de Supabase Auth. */
@@ -20,6 +22,7 @@ export function friendlyAuthError(message: string): string {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly sb = inject(SupabaseService);
+  private readonly outbox = inject(OutboxService);
   readonly session = signal<Session | null>(null);
   /** true cuando el usuario entró desde un link de "olvidé mi contraseña". */
   readonly recovering = signal(false);
@@ -28,12 +31,20 @@ export class AuthService {
   constructor() {
     const auth = this.sb.client.auth;
     this.ready = this.sb.isConfigured
-      ? auth.getSession().then(({ data }) => this.session.set(data.session))
+      ? this.sb.currentSession().then((s) => this.setSession(s))
       : Promise.resolve();
     auth.onAuthStateChange((event, session) => {
-      this.session.set(session);
+      // Sin internet no se puede renovar la sesión y Supabase avisa "sin sesión", pero sigue guardada.
+      this.setSession(session ?? (event === 'SIGNED_OUT' ? null : this.sb.storedSession()));
       if (event === 'PASSWORD_RECOVERY') this.recovering.set(true);
+      // Al salir no quedan copias de los datos en el dispositivo.
+      if (event === 'SIGNED_OUT' && typeof caches !== 'undefined') caches.delete(DATA_CACHE).catch(() => undefined);
     });
+  }
+
+  private setSession(session: Session | null) {
+    this.session.set(session);
+    this.outbox.setUser(session?.user.id ?? null);
   }
 
   private redirect(path = '/') {
@@ -78,8 +89,25 @@ export class AuthService {
 
   /** true si el usuario tiene la verificación activada pero esta sesión todavía no ingresó el código. */
   async needsSecondFactor(): Promise<boolean> {
-    const { data } = await this.sb.client.auth.mfa.getAuthenticatorAssuranceLevel();
-    return data?.nextLevel === 'aal2' && data.currentLevel !== 'aal2';
+    if (!navigator.onLine) return this.storedNeedsSecondFactor();
+    const live = this.sb.client.auth.mfa
+      .getAuthenticatorAssuranceLevel()
+      .then(({ data }) => (data ? data.nextLevel === 'aal2' && data.currentLevel !== 'aal2' : null))
+      .catch(() => null);
+    const wait = new Promise<null>((resolve) => setTimeout(() => resolve(null), 8_000));
+    return (await Promise.race([live, wait])) ?? this.storedNeedsSecondFactor();
+  }
+
+  /** Lo mismo, mirando solo la sesión guardada (sin internet). */
+  private storedNeedsSecondFactor(): boolean {
+    const s = this.sb.storedSession();
+    if (!s?.user.factors?.some((f) => f.status === 'verified')) return false;
+    try {
+      const payload = s.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return (JSON.parse(atob(payload)) as { aal?: string }).aal !== 'aal2';
+    } catch {
+      return true;
+    }
   }
 
   /** Factores TOTP ya verificados (activos). */
@@ -123,7 +151,8 @@ export class AuthService {
     return error ? friendlyAuthError(error.message) : null;
   }
 
-  async signOut(): Promise<void> {
-    await this.sb.client.auth.signOut();
+  async signOut(): Promise<string | null> {
+    const { error } = await this.sb.client.auth.signOut();
+    return error && this.sb.storedSession() ? 'Necesitás conexión a internet para cerrar la sesión.' : null;
   }
 }

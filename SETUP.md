@@ -127,6 +127,28 @@ Qué quedó configurado (por si hay que rehacerlo o cambiar de dominio):
 
 Agrega a cada categoría la marca **habitual / extraordinaria**, que usa *Reportes → Promedio habitual*. Es aditiva y se puede correr más de una vez. Pegá [supabase/migrations/20261223000000_categorias_habituales.sql](supabase/migrations/20261223000000_categorias_habituales.sql) en el SQL Editor → **Run**. Sin ella la app anda igual, pero no deja cambiar la marca y todas cuentan como habituales.
 
+## 11. Migración 7 y avisos de vencimientos
+
+La migración 7 ([supabase/migrations/20261226000000_puntuales_y_avisos.sql](supabase/migrations/20261226000000_puntuales_y_avisos.sql)) agrega la marca de **gasto puntual** y todo lo que los **avisos** necesitan en la base. Sin ella la app anda igual, pero no deja marcar puntuales ni activar avisos.
+
+Cómo funcionan los avisos: a las 9:00 de Argentina una tarea programada (`pg_cron`) busca los fijos sin pagar y los resúmenes de tarjeta que vencen, y llama (`pg_net`) a la Edge Function [`avisos`](supabase/functions/avisos/index.ts), que cifra el mensaje y lo manda a cada dispositivo. La función no lee la base.
+
+Claves (generadas en la PC, **fuera del repo** por `.gitignore`):
+
+- `supabase/avisos.local.env`: `VAPID_PRIVATE_KEY` y `AVISOS_SECRET`, secretos de la función.
+- `supabase/avisos.local.sql`: la migración 7 más la URL y la clave compartida, que quedan en Vault.
+- La clave pública está en `environment.ts` y en `index.ts` de la función: si se cambia una, se cambia en los dos lados y cada dispositivo tiene que volver a activar los avisos.
+
+Pasos:
+
+1. SQL Editor → pegar `supabase/avisos.local.sql` → **Run**.
+2. `npx supabase login`
+3. `npx supabase secrets set --env-file supabase/avisos.local.env --remote=bdidzjcfbknlbthmyptj`
+4. `npx supabase functions deploy avisos --use-api --no-verify-jwt --remote=bdidzjcfbknlbthmyptj` (sin verificación de JWT porque la función valida su propia clave).
+5. En el celular: *Más → Avisos de vencimientos → Activar* → **Mandar uno de prueba**.
+
+Si la prueba no llega: `select * from net._http_response order by id desc limit 5;` muestra qué respondió la función (se guarda 6 horas).
+
 ## Notas
 
 - **Supabase pausa proyectos gratis tras 7 días sin uso.** Si pasa, se reactiva desde el panel con un clic.

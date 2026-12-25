@@ -1,4 +1,6 @@
 import { Injectable, inject } from '@angular/core';
+import { isNetworkError } from './offline-fetch';
+import { OutboxService } from './outbox.service';
 import { SupabaseService } from './supabase.service';
 import {
   Account,
@@ -12,15 +14,20 @@ import {
   TransactionRow,
 } from './models';
 import { BACKUP_TABLES, BackupFile, BackupTable } from './backup';
-import { monthRange, todayIso } from './util/dates';
 import { splitInstallments } from './util/cards';
+import { addMonths, currentMonth, monthRange, todayIso } from './util/dates';
+import { alreadySaved, applyPending, mergePending, NewTransaction, pendingRows } from './util/pending';
+import { buildSuggestions, PastTx, Suggestion } from './util/suggestions';
 
 type Result<T> = { data: T | null; error: { message: string } | null };
 
 function unwrap<T>({ data, error }: Result<T>): T {
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(isNetworkError(error.message) ? 'no hay conexión a internet.' : error.message);
   return data as T;
 }
+
+/** Dónde quedó un movimiento nuevo: en la base, o en el dispositivo hasta que vuelva internet. */
+export type SaveResult = 'saved' | 'queued';
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 
@@ -50,13 +57,14 @@ function likePattern(text: string): string {
 /** Acceso a datos de Supabase. RLS asegura que solo se ven filas propias. */
 @Injectable({ providedIn: 'root' })
 export class DataService {
-  private readonly sb = inject(SupabaseService).client;
+  private readonly sb = inject(SupabaseService).db;
+  private readonly outbox = inject(OutboxService);
 
   // ---------- Cuentas ----------
   async accountBalances(includeInactive = false): Promise<AccountBalance[]> {
     let q = this.sb.from('account_balances').select('*').order('sort_order').order('name');
     if (!includeInactive) q = q.eq('is_active', true);
-    return unwrap<AccountBalance[]>(await q).map(toBalance);
+    return applyPending(unwrap<AccountBalance[]>(await q).map(toBalance), this.outbox.entries());
   }
 
   async account(id: string): Promise<Account> {
@@ -119,7 +127,16 @@ export class DataService {
     if (f.search?.trim()) q = q.ilike('description', likePattern(f.search.trim()));
     if (f.limit) q = q.limit(f.limit);
     // Sin tipos generados, supabase-js no infiere los joins: lo tipamos a mano.
-    return unwrap((await q) as unknown as Result<TransactionRow[]>).map(toTx);
+    const rows = unwrap((await q) as unknown as Result<TransactionRow[]>).map(toTx);
+    return mergePending(rows, await this.pending(), f);
+  }
+
+  /** Lo cargado sin internet, con los nombres de cuentas y categorías. */
+  private async pending(): Promise<TransactionRow[]> {
+    const entries = this.outbox.entries();
+    if (!entries.length) return [];
+    const [accounts, categories] = await Promise.all([this.accountBalances(), this.categories(true)]);
+    return pendingRows(entries, accounts, categories);
   }
 
   transactionsOfMonth(month: string, accountId?: string): Promise<TransactionRow[]> {
@@ -130,18 +147,66 @@ export class DataService {
     return toTx(unwrap<Transaction>(await this.sb.from('transactions').select('*').eq('id', id).single()));
   }
 
-  async saveTransaction(id: string | undefined, t: TransactionInput): Promise<void> {
+  async saveTransaction(id: string | undefined, t: TransactionInput): Promise<SaveResult> {
     const payload = stripEmpty(t);
-    unwrap(await (id ? this.sb.from('transactions').update(payload).eq('id', id) : this.sb.from('transactions').insert(payload)));
+    if (!id) return this.insertTransactions([{ ...payload, id: crypto.randomUUID() }]);
+    unwrap(await this.sb.from('transactions').update(payload).eq('id', id));
+    return 'saved';
+  }
+
+  /** Sin internet no falla: queda en el dispositivo y se sube después (ver OutboxService). */
+  private async insertTransactions(rows: NewTransaction[]): Promise<SaveResult> {
+    const res = await this.sb.from('transactions').insert(rows);
+    if (res.error && isNetworkError(res.error.message)) {
+      this.outbox.add(rows);
+      return 'queued';
+    }
+    if (!alreadySaved(res.error)) unwrap(res);
+    return 'saved';
+  }
+
+  /** Marca un movimiento (o todas las cuotas de la compra) como de una sola vez. */
+  async setOneOff(t: Transaction, is_one_off: boolean): Promise<void> {
+    const q = this.sb.from('transactions').update({ is_one_off });
+    unwrap(await (t.installment_group ? q.eq('installment_group', t.installment_group) : q.eq('id', t.id)));
+  }
+
+  /** Descripciones de los últimos 6 meses con la categoría y la cuenta que se usaron. */
+  async suggestions(): Promise<Suggestion[]> {
+    const rows = unwrap<PastTx[]>(
+      await this.sb
+        .from('transactions')
+        .select('date,type,description,category_id,account_id,amount')
+        .in('type', ['expense', 'income'])
+        .not('description', 'is', null)
+        .gte('date', addMonths(currentMonth(), -6) + '-01')
+        .order('date', { ascending: false })
+        .limit(1000),
+    );
+    const pending = this.outbox.entries().flatMap((e) => e.rows).filter((r) => r.type === 'expense' || r.type === 'income');
+    return buildSuggestions([...pending, ...rows].map((r) => ({ ...r, amount: Number(r.amount) })));
+  }
+
+  /** Deja guardado en el dispositivo lo que hace falta para cargar gastos sin internet. */
+  async warmUp(): Promise<void> {
+    await Promise.allSettled([
+      this.accountBalances(),
+      this.categories(true),
+      this.suggestions(),
+      this.recurringItems(),
+      this.recurringPayments(currentMonth()),
+      this.transactionsOfMonth(currentMonth()),
+    ]);
   }
 
   /** Crea una compra en N cuotas mensuales (una fila por cuota, mismo installment_group). */
-  async createInstallments(t: TransactionInput, count: number): Promise<void> {
+  async createInstallments(t: TransactionInput, count: number): Promise<SaveResult> {
     const group = crypto.randomUUID();
     const base = t.description?.trim() || null;
     const rows = splitInstallments(t.amount, count, t.date).map((p, i) =>
       stripEmpty({
         ...t,
+        id: crypto.randomUUID() as string,
         amount: p.amount,
         date: p.date,
         description: base,
@@ -150,7 +215,7 @@ export class DataService {
         installment_total: count,
       }),
     );
-    unwrap(await this.sb.from('transactions').insert(rows));
+    return this.insertTransactions(rows);
   }
 
   async deleteTransaction(id: string): Promise<void> {
@@ -186,7 +251,13 @@ export class DataService {
   }
 
   async recurringItem(id: string): Promise<RecurringItem> {
-    const r = unwrap<RecurringItem>(await this.sb.from('recurring_items').select('*').eq('id', id).single());
+    const res = await this.sb.from('recurring_items').select('*').eq('id', id).single();
+    if (res.error && isNetworkError(res.error.message)) {
+      // Sin internet: la lista del mes sí queda guardada en el dispositivo.
+      const found = (await this.recurringItems()).find((r) => r.id === id);
+      if (found) return found;
+    }
+    const r = unwrap<RecurringItem>(res);
     return { ...r, estimated_amount: num(r.estimated_amount) };
   }
 
@@ -194,10 +265,45 @@ export class DataService {
     unwrap(await (id ? this.sb.from('recurring_items').update(r).eq('id', id) : this.sb.from('recurring_items').insert(r)));
   }
 
+  async setDueDay(id: string, due_day: number): Promise<void> {
+    unwrap(await this.sb.from('recurring_items').update({ due_day }).eq('id', id));
+  }
+
   /** Pagos/cobros de fijos registrados para un período YYYY-MM. */
   async recurringPayments(period: string): Promise<TransactionRow[]> {
     const q = this.sb.from('transactions').select(TX_WITH_NAMES).eq('period', period).not('recurring_id', 'is', null);
-    return unwrap((await q) as unknown as Result<TransactionRow[]>).map(toTx);
+    const rows = unwrap((await q) as unknown as Result<TransactionRow[]>).map(toTx);
+    const pending = (await this.pending()).filter((p) => p.recurring_id && p.period === period);
+    return mergePending(rows, pending, {});
+  }
+
+  // ---------- Avisos ----------
+  async notifyDays(): Promise<number> {
+    const { data } = await this.sb.from('user_settings').select('*').maybeSingle();
+    return Number((data as { notify_days?: number } | null)?.notify_days ?? 3);
+  }
+
+  async setNotifyDays(notify_days: number): Promise<void> {
+    unwrap(
+      await this.sb.from('user_settings').upsert({ notify_days, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }),
+    );
+  }
+
+  async savePushSubscription(s: { endpoint: string; p256dh: string; auth: string }): Promise<void> {
+    unwrap(await this.sb.rpc('save_push_subscription', { p_endpoint: s.endpoint, p_p256dh: s.p256dh, p_auth: s.auth }));
+  }
+
+  async hasPushSubscription(endpoint: string): Promise<boolean> {
+    const rows = unwrap<unknown[]>(await this.sb.from('push_subscriptions').select('id').eq('endpoint', endpoint));
+    return rows.length > 0;
+  }
+
+  async deletePushSubscription(endpoint: string): Promise<void> {
+    unwrap(await this.sb.from('push_subscriptions').delete().eq('endpoint', endpoint));
+  }
+
+  async sendTestNotice(): Promise<void> {
+    unwrap(await this.sb.rpc('send_test_notice'));
   }
 
   // ---------- Backup, restauración y baja ----------
@@ -258,7 +364,7 @@ export class DataService {
 
 /** Saca campos undefined/null opcionales para no mandar columnas que quizá no existan aún. */
 function stripEmpty<T extends object>(t: T): T {
-  const optional = ['installment_group', 'installment_number', 'installment_total', 'recurring_id', 'period', 'to_account_id', 'to_amount'];
+  const optional = ['installment_group', 'installment_number', 'installment_total', 'recurring_id', 'period', 'to_account_id', 'to_amount', 'is_one_off'];
   const out = { ...t } as Record<string, unknown>;
   for (const k of optional) if (out[k] === undefined) delete out[k];
   return out as T;

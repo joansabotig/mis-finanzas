@@ -8,6 +8,8 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { AuthService } from '../../core/auth.service';
+import { NoticesService } from '../../core/notices.service';
+import { OutboxService } from '../../core/outbox.service';
 import { DataService } from '../../core/data.service';
 import { RATE_SOURCES, RateSource, TransactionRow } from '../../core/models';
 import { CurrentRate, RateService } from '../../core/rate.service';
@@ -66,7 +68,7 @@ import { formatMoney, parseAmount } from '../../core/util/money';
       <div class="box">
         <p class="muted small">{{ email() }}</p>
         <a mat-button routerLink="/privacidad"><mat-icon>privacy_tip</mat-icon> Política de privacidad</a>
-        <button mat-stroked-button class="logout" (click)="logout()"><mat-icon>logout</mat-icon> Cerrar sesión</button>
+        <button mat-stroked-button class="logout" (click)="logout()"><mat-icon>logout</mat-icon> {{ confirmLogout() ? 'Salir igual' : 'Cerrar sesión' }}</button>
       </div>
     </div>
   `,
@@ -83,6 +85,9 @@ export class More implements OnInit {
   private readonly rates = inject(RateService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly notices = inject(NoticesService);
+  private readonly outbox = inject(OutboxService);
+  protected readonly confirmLogout = signal(false);
   private readonly snack = inject(MatSnackBar);
   protected readonly sources = RATE_SOURCES;
 
@@ -90,6 +95,7 @@ export class More implements OnInit {
     { path: '/cuentas', icon: 'account_balance_wallet', label: 'Cuentas y tarjetas', sub: 'Saldos, tarjetas de crédito, ajustes' },
     { path: '/categorias', icon: 'category', label: 'Categorías', sub: 'Cómo clasificás tus gastos e ingresos' },
     { path: '/fijos', icon: 'event_repeat', label: 'Gastos e ingresos fijos', sub: 'Servicios, suscripciones, sueldo' },
+    { path: '/avisos', icon: 'notifications', label: 'Avisos de vencimientos', sub: 'Notificaciones en el celular antes de que venza un pago' },
     { path: '/seguridad', icon: 'security', label: 'Seguridad y datos', sub: 'Verificación en dos pasos, backup, eliminar cuenta' },
   ];
 
@@ -151,7 +157,21 @@ export class More implements OnInit {
   }
 
   protected async logout() {
-    await this.auth.signOut();
+    await this.outbox.flush();
+    const pending = this.outbox.count();
+    if (pending && !this.confirmLogout()) {
+      this.confirmLogout.set(true);
+      const what = pending === 1 ? 'Tenés 1 carga sin subir' : `Tenés ${pending} cargas sin subir`;
+      this.snack.open(what + ': queda en este dispositivo hasta que vuelvas a entrar.', 'OK', { duration: 8000 });
+      return;
+    }
+    // Sin sesión no se tienen que ver avisos con tus gastos en este dispositivo.
+    await this.notices.disable().catch(() => undefined);
+    const problem = await this.auth.signOut();
+    if (problem) {
+      this.snack.open(problem, 'OK', { duration: 6000 });
+      return;
+    }
     this.router.navigateByUrl('/login');
   }
 }

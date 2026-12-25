@@ -6,6 +6,16 @@
     <span class="title">{{ route().title }}</span>
     <span class="spacer"></span>
   </mat-toolbar>
+  @if (offline()) {
+    <p class="notice" role="status"><mat-icon>cloud_off</mat-icon><span>Sin conexión. Ves lo último guardado en este dispositivo y podés cargar movimientos igual.</span></p>
+  }
+  @if (outbox.count(); as n) {
+    <p class="notice" [class.bad]="outbox.failed()" role="status">
+      <mat-icon>cloud_upload</mat-icon>
+      <span>{{ n === 1 ? '1 carga sin subir' : n + ' cargas sin subir' }}{{ outbox.failed() ? ': hubo un problema, miralo en Movimientos' : '' }}</span>
+      @if (!offline()) { <button mat-button type="button" (click)="upload()" [disabled]="outbox.syncing()">Subir ahora</button> }
+    </p>
+  }
 }
 
 <main [class.with-nav]="auth.session() && !route().back">

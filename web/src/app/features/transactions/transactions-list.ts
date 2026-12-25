@@ -8,7 +8,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { DataService } from '../../core/data.service';
+import { OutboxService } from '../../core/outbox.service';
 import { AccountBalance, Category, Currency, TransactionRow } from '../../core/models';
 import { addMonths, currentMonth, dayLabel, isMonth, monthLabel, monthRange } from '../../core/util/dates';
 import { MoneyPipe } from '../../shared/money.pipe';
@@ -90,13 +92,15 @@ const SEARCH_LIMIT = 300;
         <div class="section-title">{{ g.label }}</div>
         <div class="rows">
           @for (t of g.items; track t.id) {
-            <a class="row" [routerLink]="['/movimientos', t.id]">
-              <mat-icon class="muted">{{ icon(t) }}</mat-icon>
+            <a class="row" [routerLink]="t.pending ? null : ['/movimientos', t.id]">
+              <mat-icon class="muted">{{ t.pending ? 'cloud_off' : icon(t) }}</mat-icon>
               <span class="grow">
                 <span class="main">
                   {{ t.description || t.category?.name || typeLabel(t) }}
                   @if (t.installment_total) { <span class="badge">{{ t.installment_number }}/{{ t.installment_total }}</span> }
+                  @if (t.is_one_off) { <span class="badge">puntual</span> }
                 </span>
+                @if (t.pending) { <span class="sub" [class.error]="t.pending.error">{{ t.pending.error ? 'No se pudo subir: ' + t.pending.error : 'Sin subir' }}</span> }
                 <span class="sub">
                   @if (t.description && t.category) { {{ t.category.name }} · }
                   {{ t.account?.name }}@if (t.to_account) { → {{ t.to_account.name }} }
@@ -105,6 +109,11 @@ const SEARCH_LIMIT = 300;
               <span class="amount" [class.neg]="sign(t) < 0" [class.pos]="sign(t) > 0">
                 {{ sign(t) < 0 ? '−' : sign(t) > 0 ? '+' : '' }}{{ displayAmount(t) | money: displayCurrency(t) }}
               </span>
+              @if (t.pending; as p) {
+                <button mat-icon-button type="button" class="discard" aria-label="Descartar" (click)="discard(p.entryId)">
+                  <mat-icon>{{ confirmDiscard() === p.entryId ? 'delete_forever' : 'delete' }}</mat-icon>
+                </button>
+              }
             </a>
           }
         </div>
@@ -126,6 +135,7 @@ const SEARCH_LIMIT = 300;
     .all { width: 100%; }
     .totals { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin-bottom: 8px; }
     .totals div { display: flex; flex-direction: column; }
+    .discard { flex: none; margin-right: -12px; color: var(--mat-sys-error); }
     .badge { margin-left: 4px; padding: 0 6px; border-radius: 8px; font: var(--mat-sys-label-small);
       background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container); }
   `,
@@ -140,6 +150,9 @@ export class TransactionsList {
 
   private readonly data = inject(DataService);
   private readonly router = inject(Router);
+  private readonly outbox = inject(OutboxService);
+  private readonly snack = inject(MatSnackBar);
+  protected readonly confirmDiscard = signal<string | null>(null);
   protected readonly limit = SEARCH_LIMIT;
 
   protected readonly month = computed(() => (isMonth(this.mes()) ? this.mes()! : currentMonth()));
@@ -182,6 +195,9 @@ export class TransactionsList {
     this.data.accountBalances(true).then((a) => this.accounts.set(a)).catch(() => undefined);
     this.data.categories(true).then((c) => this.categories.set(c)).catch(() => undefined);
     effect(() => {
+      // Al volver internet, subir algo pendiente o descartarlo, se lee de nuevo.
+      this.outbox.refresh();
+      this.outbox.entries();
       const filter = {
         ...(this.searchMode() ? { limit: SEARCH_LIMIT } : monthRange(this.month())),
         accountId: this.cuenta() || undefined,
@@ -204,6 +220,18 @@ export class TransactionsList {
     } finally {
       if (req === this.request) this.loading.set(false);
     }
+  }
+
+  /** Borra una carga que todavía no se subió (dos toques; las cuotas van juntas). */
+  protected discard(entryId: string) {
+    if (this.confirmDiscard() !== entryId) {
+      this.confirmDiscard.set(entryId);
+      this.snack.open('Tocá de nuevo para descartarlo. Todavía no se subió.', undefined, { duration: 4000 });
+      setTimeout(() => this.confirmDiscard.set(null), 4000);
+      return;
+    }
+    this.confirmDiscard.set(null);
+    this.outbox.discard(entryId);
   }
 
   protected go(delta: number) {

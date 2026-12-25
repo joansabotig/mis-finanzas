@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { DataService } from '../../core/data.service';
+import { OutboxService } from '../../core/outbox.service';
 import { RecurringItem, TransactionRow } from '../../core/models';
 import { addMonths, currentMonth, isMonth, monthLabel } from '../../core/util/dates';
 import { MoneyPipe } from '../../shared/money.pipe';
@@ -45,7 +46,7 @@ interface Row {
                   <span class="main">{{ r.item.name }}</span>
                   <span class="sub">
                     @if (r.payment) {
-                      {{ r.payment.date.slice(8) }}/{{ r.payment.date.slice(5, 7) }} · {{ r.payment.account?.name }}
+                      {{ r.payment.date.slice(8) }}/{{ r.payment.date.slice(5, 7) }} · {{ r.payment.account?.name }}{{ r.payment.pending ? ' · sin subir' : '' }}
                     } @else {
                       @if (r.item.due_day) { Vence el {{ r.item.due_day }} · }
                       Estimado {{ r.item.estimated_amount | money: r.item.currency }}
@@ -53,7 +54,7 @@ interface Row {
                   </span>
                 </a>
                 @if (r.payment) {
-                  <a class="amount link" [routerLink]="['/movimientos', r.payment.id]">{{ r.payment.amount | money: r.payment.account?.currency }}</a>
+                  <a class="amount link" [routerLink]="r.payment.pending ? '/movimientos' : ['/movimientos', r.payment.id]">{{ r.payment.amount | money: r.payment.account?.currency }}</a>
                 } @else {
                   <button mat-stroked-button (click)="pay(r.item)">{{ r.item.kind === 'income' ? 'Cobrar' : 'Pagar' }}</button>
                 }
@@ -83,6 +84,7 @@ export class RecurringList {
   readonly mes = input<string>();
   private readonly data = inject(DataService);
   private readonly router = inject(Router);
+  private readonly outbox = inject(OutboxService);
 
   protected readonly month = computed(() => (isMonth(this.mes()) ? this.mes()! : currentMonth()));
   protected readonly label = computed(() => monthLabel(this.month()));
@@ -117,6 +119,7 @@ export class RecurringList {
   constructor() {
     effect(() => {
       const m = this.month();
+      this.outbox.refresh();
       untracked(() => this.load(m));
     });
   }

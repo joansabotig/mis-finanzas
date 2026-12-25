@@ -94,6 +94,11 @@ export const routes: Routes = [
         data: { title: 'Editar cuenta', back: '/cuentas' },
       },
       {
+        path: 'avisos',
+        loadComponent: () => import('./features/notices/notices').then((m) => m.Notices),
+        data: { title: 'Avisos de vencimientos', back: '/mas' },
+      },
+      {
         path: 'seguridad',
         loadComponent: () => import('./features/security/security').then((m) => m.Security),
         data: { title: 'Seguridad y datos', back: '/mas' },
